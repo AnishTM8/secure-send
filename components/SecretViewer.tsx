@@ -116,6 +116,12 @@ export function SecretViewer({ id }: SecretViewerProps) {
       setPlaintext(decrypted);
 
       if (payload.burnAfterReading) {
+        if (payload.hasPassphrase) {
+          await fetch(`/api/secrets/${encodeURIComponent(id)}/burn`, {
+            method: "POST",
+            cache: "no-store",
+          }).catch(() => {});
+        }
         window.history.replaceState({ burned: true }, "", window.location.pathname);
       }
 
