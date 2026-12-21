@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   KEY_BASE64URL_LENGTH,
   SECRET_ID_REGEX,
@@ -57,6 +57,9 @@ export function SecretViewer({ id }: SecretViewerProps) {
   const [passphrase, setPassphrase] = useState("");
   const [showPassphrase, setShowPassphrase] = useState(false);
   const [cachedPayload, setCachedPayload] = useState<CachedEncryptedPayload | null>(null);
+  const cachedPayloadRef = useRef<CachedEncryptedPayload | null>(null);
+  const revealInFlightRef = useRef(false);
+  const passphraseInputRef = useRef<HTMLInputElement | null>(null);
   const [plaintext, setPlaintext] = useState("");
   const [wasBurned, setWasBurned] = useState(true);
   const [hasPassphrase, setHasPassphrase] = useState(false);
@@ -105,7 +108,8 @@ export function SecretViewer({ id }: SecretViewerProps) {
           : undefined,
       );
 
-      // Clear sensitive temporary state as soon as decryption succeeds.
+      // Clear sensitive temporary state and mark burned only AFTER decryption succeeds.
+      cachedPayloadRef.current = null;
       setCachedPayload(null);
       setPassphrase("");
       setShowPassphrase(false);
@@ -118,14 +122,18 @@ export function SecretViewer({ id }: SecretViewerProps) {
       setStatus("revealed");
     } catch {
       if (payload.hasPassphrase && payload.kdfSalt) {
-        // Keep ciphertext in client React state so the user can retry a typoed passphrase
-        // even though the server may have already burned the encrypted copy.
+        // Never clear the cached ciphertext on a DecryptionError / wrong passphrase.
+        // Keep it in both ref and React state so the user can retry in this tab
+        // without calling /reveal again or replacing history state with "burned".
+        cachedPayloadRef.current = payload;
         setCachedPayload(payload);
         setRequiresPassphrase(true);
         setHasPassphrase(true);
         setErrorMessage("Incorrect passphrase. Please try again.");
         setStatus("unlock_retry");
+        requestAnimationFrame(() => passphraseInputRef.current?.focus());
       } else {
+        cachedPayloadRef.current = null;
         setCachedPayload(null);
         setStatus("decrypt_error");
       }
@@ -135,14 +143,27 @@ export function SecretViewer({ id }: SecretViewerProps) {
   async function handleReveal(event?: FormEvent<HTMLFormElement>) {
     event?.preventDefault();
 
-    // If we already fetched & cached the ciphertext in client memory (retry flow),
-    // decrypt locally without hitting the server again.
-    if (cachedPayload) {
-      if (!passphrase) {
+    if (revealInFlightRef.current) {
+      return;
+    }
+
+    // Always retry from the synchronously cached in-memory payload without calling /reveal again.
+    const existingPayload = cachedPayloadRef.current ?? cachedPayload;
+    if (existingPayload) {
+      if (existingPayload.hasPassphrase && passphrase.length === 0) {
+        setRequiresPassphrase(true);
+        setHasPassphrase(true);
         setErrorMessage("Please enter the passphrase to unlock this secret.");
+        setStatus("unlock_retry");
+        passphraseInputRef.current?.focus();
         return;
       }
-      await tryDecrypt(cachedPayload, passphrase);
+      revealInFlightRef.current = true;
+      try {
+        await tryDecrypt(existingPayload, passphrase);
+      } finally {
+        revealInFlightRef.current = false;
+      }
       return;
     }
 
@@ -155,11 +176,19 @@ export function SecretViewer({ id }: SecretViewerProps) {
       return;
     }
 
-    if (key.length === WRAPPED_KEY_BASE64URL_LENGTH && !passphrase) {
+    // Block empty passphrase submits client-side BEFORE calling POST /api/secrets/[id]/reveal
+    // so an accidental click never burns a passphrase-protected secret.
+    const expectsPassphrase =
+      requiresPassphrase || key.length === WRAPPED_KEY_BASE64URL_LENGTH;
+    if (expectsPassphrase && passphrase.length === 0) {
+      setRequiresPassphrase(true);
+      setHasPassphrase(true);
       setErrorMessage("Please enter the passphrase before revealing this secret.");
+      requestAnimationFrame(() => passphraseInputRef.current?.focus());
       return;
     }
 
+    revealInFlightRef.current = true;
     setStatus("loading");
     setErrorMessage(null);
 
@@ -214,12 +243,17 @@ export function SecretViewer({ id }: SecretViewerProps) {
         keyFragment: key,
       };
 
-      // If the server says a passphrase is required and we don't have one yet,
-      // hold the encrypted payload in client memory so the user can enter it cleanly.
-      if (passphraseProtected && !passphrase) {
-        setCachedPayload(payload);
+      // Persist fetched ciphertext in both ref and state BEFORE attempting decryption.
+      cachedPayloadRef.current = payload;
+      setCachedPayload(payload);
+
+      // If the server indicates a passphrase is required and none was provided,
+      // hold the encrypted payload in memory so the user can enter it cleanly.
+      if (passphraseProtected && passphrase.length === 0) {
         setRequiresPassphrase(true);
+        setErrorMessage("Please enter the passphrase to unlock this secret.");
         setStatus("unlock_retry");
+        requestAnimationFrame(() => passphraseInputRef.current?.focus());
         return;
       }
 
@@ -231,6 +265,8 @@ export function SecretViewer({ id }: SecretViewerProps) {
           : "Network error while revealing the secret.",
       );
       setStatus("error");
+    } finally {
+      revealInFlightRef.current = false;
     }
   }
 
@@ -478,6 +514,7 @@ export function SecretViewer({ id }: SecretViewerProps) {
   return (
     <form
       onSubmit={handleReveal}
+      noValidate
       className="rounded-2xl border border-zinc-200 bg-white/90 p-6 text-center shadow-xl shadow-zinc-200/60 backdrop-blur sm:p-10 dark:border-zinc-800/90 dark:bg-zinc-900/70 dark:shadow-2xl dark:shadow-black/40"
     >
       <span
@@ -550,6 +587,7 @@ export function SecretViewer({ id }: SecretViewerProps) {
           </label>
           <div className="relative mt-2">
             <input
+              ref={passphraseInputRef}
               id="viewer-passphrase"
               type={showPassphrase ? "text" : "password"}
               value={passphrase}
@@ -560,6 +598,7 @@ export function SecretViewer({ id }: SecretViewerProps) {
               placeholder="Enter passphrase..."
               autoComplete="off"
               spellCheck={false}
+              aria-invalid={Boolean(errorMessage)}
               className="w-full rounded-xl border border-zinc-300 bg-zinc-50 py-2.5 pl-4 pr-16 font-mono text-sm text-zinc-900 placeholder:font-sans placeholder:text-zinc-400 focus:border-sky-500/60 focus:outline-none focus:ring-2 focus:ring-sky-500/20 dark:border-zinc-700/80 dark:bg-zinc-950/90 dark:text-zinc-100 dark:placeholder:text-zinc-600"
             />
             <button

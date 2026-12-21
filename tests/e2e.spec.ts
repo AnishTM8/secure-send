@@ -146,12 +146,35 @@ test.describe("SecureSend E2E", () => {
     await expect(page.getByText("Passphrase required")).toBeVisible();
     expect(revealRequests).toBe(0);
 
+    // Submitting with an empty passphrase must be blocked client-side (must NOT burn)
+    await page.getByRole("button", { name: "Reveal Secret" }).click();
+    await expect(
+      page.getByText("Please enter the passphrase before revealing this secret."),
+    ).toBeVisible();
+    expect(revealRequests).toBe(0);
+
+    // Refreshing after an empty submit still shows the Reveal Secret button & prompt
+    await page.reload();
+    await expect(page.getByRole("button", { name: "Reveal Secret" })).toBeVisible();
+    await expect(page.getByText("Passphrase required")).toBeVisible();
+    expect(revealRequests).toBe(0);
+
     // Enter wrong passphrase and click Reveal -> fetches & burns once, fails cleanly
     await page.getByRole("textbox", { name: /^Passphrase$/i }).fill(wrongPassphrase);
     await page.getByRole("button", { name: "Reveal Secret" }).click();
     await expect(page.getByText("Incorrect passphrase. Please try again.")).toBeVisible();
     await expect(page.getByRole("button", { name: "Unlock Secret" })).toBeVisible();
     await expect(page.getByText("Burned after reading")).toBeVisible();
+    // Must not replace URL state to burned until decryption succeeds
+    expect(new URL(page.url()).hash.slice(1)).toBe(fragment);
+    expect(revealRequests).toBe(1);
+
+    // Empty retry must also stay on cached payload without calling /reveal
+    await page.getByRole("textbox", { name: /^Passphrase$/i }).fill("");
+    await page.getByRole("button", { name: "Unlock Secret" }).click();
+    await expect(
+      page.getByText("Please enter the passphrase to unlock this secret."),
+    ).toBeVisible();
     expect(revealRequests).toBe(1);
 
     // Retry with correct passphrase -> succeeds strictly from client memory (no second fetch!)
@@ -161,7 +184,14 @@ test.describe("SecureSend E2E", () => {
     await expect(page.getByText(secretText)).toBeVisible();
     await expect(page.getByText("Passphrase required")).toBeVisible();
     await expect(page.getByText("Burned after reading")).toBeVisible();
+    // Now that decryption succeeded, fragment is stripped and reload shows burned state
+    expect(new URL(page.url()).hash).toBe("");
     expect(revealRequests).toBe(1);
+
+    await page.reload();
+    await expect(
+      page.getByRole("heading", { name: "Secret not found or already burned" }),
+    ).toBeVisible();
   });
 
   test("dark/light mode toggle switches theme and persists", async ({ page }) => {
