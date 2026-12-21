@@ -29,7 +29,7 @@ if not val then
   return nil
 end
 local ok, obj = pcall(cjson.decode, val)
-if ok and type(obj) == 'table' and obj.burnAfterReading == false then
+if ok and type(obj) == 'table' and (obj.burnAfterReading == false or obj.hasPassphrase == true) then
   return val
 end
 redis.call('DEL', KEYS[1])
@@ -184,4 +184,29 @@ export async function consumeSecret(id: string): Promise<StoredSecret | null> {
   }
 
   return entry.record;
+}
+
+
+/**
+ * Deletes a secret from storage (used after successful decryption of a
+ * passphrase-protected burn-after-reading secret).
+ * Returns true if the secret existed and was deleted; false if missing or expired.
+ */
+export async function deleteSecret(id: string): Promise<boolean> {
+  const redis = getRedisClient();
+  const storageKey = `${KEY_PREFIX}${id}`;
+
+  if (redis) {
+    const deletedCount = await redis.del(storageKey);
+    return deletedCount > 0;
+  }
+
+  const store = getMemoryStore();
+  const entry = store.get(storageKey);
+  if (!entry) {
+    return false;
+  }
+
+  store.delete(storageKey);
+  return entry.expiresAt > Date.now();
 }
