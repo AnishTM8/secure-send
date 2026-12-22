@@ -36,7 +36,7 @@ test.describe("SecureSend E2E", () => {
       "ciphertext",
       "hasPassphrase",
       "iv",
-      "ttl",
+      "ttlSeconds",
     ]);
     expect(parsedBody.burnAfterReading).toBe(true);
     expect(parsedBody.hasPassphrase).toBe(false);
@@ -84,7 +84,7 @@ test.describe("SecureSend E2E", () => {
     await page.getByRole("button", { name: "Encrypt & Generate Link" }).click();
 
     await expect(page.getByRole("heading", { name: "Expiring link ready" })).toBeVisible();
-    await expect(page.getByText("Expires in 24 hours", { exact: true })).toBeVisible();
+    await expect(page.getByText("Expires in 1 day", { exact: true })).toBeVisible();
 
     const shareUrl = await page.getByLabel("Shareable secret link").inputValue();
 
