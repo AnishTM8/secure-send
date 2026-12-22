@@ -43,7 +43,7 @@ export default function HomePage() {
               Burn after reading
             </h2>
             <p className="mt-1.5 text-xs leading-relaxed text-zinc-500 dark:text-zinc-500">
-              Atomically retrieved and deleted on click — safe from link preview bots.
+              Deletes on first reveal or automatically when your chosen expiration time ends.
             </p>
           </div>
         </div>

@@ -1,12 +1,36 @@
 export const TTL_OPTIONS = {
+  "5m": { seconds: 5 * 60, label: "5 min" },
   "10m": { seconds: 10 * 60, label: "10 min" },
   "1h": { seconds: 60 * 60, label: "1 hour" },
+  "6h": { seconds: 6 * 60 * 60, label: "6 hours" },
   "24h": { seconds: 24 * 60 * 60, label: "24 hours" },
+  "7d": { seconds: 7 * 24 * 60 * 60, label: "7 days" },
 } as const;
 
 export type TtlOption = keyof typeof TTL_OPTIONS;
+export type TtlUnit = "minutes" | "hours" | "days";
 
 export const DEFAULT_TTL: TtlOption = "1h";
+
+/** Bounds for custom TTLs (1 minute to 30 days). */
+export const MIN_TTL_SECONDS = 60;
+export const MAX_TTL_SECONDS = 30 * 24 * 60 * 60;
+
+export function formatDuration(totalSeconds: number): string {
+  if (totalSeconds % 86400 === 0) {
+    const days = totalSeconds / 86400;
+    return days === 1 ? "1 day" : `${days} days`;
+  }
+  if (totalSeconds % 3600 === 0) {
+    const hours = totalSeconds / 3600;
+    return hours === 1 ? "1 hour" : `${hours} hours`;
+  }
+  if (totalSeconds % 60 === 0) {
+    const mins = totalSeconds / 60;
+    return mins === 1 ? "1 min" : `${mins} min`;
+  }
+  return `${totalSeconds} sec`;
+}
 
 /** Maximum allowed plaintext size in UTF-8 bytes (64 KiB). */
 export const MAX_PLAINTEXT_BYTES = 64 * 1024;

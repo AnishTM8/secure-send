@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { NextResponse } from "next/server";
-import { NO_CACHE_HEADERS, TTL_OPTIONS } from "@/lib/constants";
+import { NO_CACHE_HEADERS } from "@/lib/constants";
 import { saveSecret } from "@/lib/storage";
 import { validateCreateSecretPayload } from "@/lib/validation";
 
@@ -32,8 +32,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     return jsonNoCache({ error: validation.error }, 400);
   }
 
-  const { ciphertext, iv, ttl, burnAfterReading, hasPassphrase, kdfSalt } = validation.data;
-  const ttlSeconds = TTL_OPTIONS[ttl].seconds;
+  const { ciphertext, iv, ttlSeconds, burnAfterReading, hasPassphrase, kdfSalt } = validation.data;
   const id = randomBytes(16).toString("base64url");
   const expiresAt = new Date(Date.now() + ttlSeconds * 1000).toISOString();
 

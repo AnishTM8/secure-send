@@ -3,6 +3,8 @@ import {
   IV_BASE64URL_LENGTH,
   KDF_SALT_BASE64URL_LENGTH,
   MAX_CIPHERTEXT_LENGTH,
+  MAX_TTL_SECONDS,
+  MIN_TTL_SECONDS,
   SECRET_ID_REGEX,
   TTL_OPTIONS,
   type TtlOption,
@@ -11,7 +13,7 @@ import {
 export interface CreateSecretInput {
   ciphertext: string;
   iv: string;
-  ttl: TtlOption;
+  ttlSeconds: number;
   burnAfterReading: boolean;
   hasPassphrase: boolean;
   kdfSalt?: string;
@@ -33,6 +35,7 @@ export function validateCreateSecretPayload(
     "ciphertext",
     "iv",
     "ttl",
+    "ttlSeconds",
     "burnAfterReading",
     "hasPassphrase",
     "kdfSalt",
@@ -42,12 +45,12 @@ export function validateCreateSecretPayload(
       return {
         ok: false,
         error:
-          "Unexpected field in payload. Only ciphertext, iv, ttl, burnAfterReading, hasPassphrase, and kdfSalt are allowed.",
+          "Unexpected field in payload. Only ciphertext, iv, ttl, ttlSeconds, burnAfterReading, hasPassphrase, and kdfSalt are allowed.",
       };
     }
   }
 
-  const { ciphertext, iv, ttl, burnAfterReading, hasPassphrase, kdfSalt } = record;
+  const { ciphertext, iv, ttl, ttlSeconds, burnAfterReading, hasPassphrase, kdfSalt } = record;
 
   if (typeof ciphertext !== "string" || ciphertext.length === 0) {
     return { ok: false, error: "ciphertext must be a non-empty string." };
@@ -66,8 +69,28 @@ export function validateCreateSecretPayload(
     return { ok: false, error: "iv must be valid unpadded base64url." };
   }
 
-  if (typeof ttl !== "string" || !(ttl in TTL_OPTIONS)) {
-    return { ok: false, error: "ttl must be one of: 10m, 1h, 24h." };
+  // Resolve TTL from either custom ttlSeconds or preset ttl key
+  let resolvedTtlSeconds: number;
+  if (ttlSeconds !== undefined) {
+    if (
+      typeof ttlSeconds !== "number" ||
+      !Number.isInteger(ttlSeconds) ||
+      ttlSeconds < MIN_TTL_SECONDS ||
+      ttlSeconds > MAX_TTL_SECONDS
+    ) {
+      return {
+        ok: false,
+        error: `ttlSeconds must be an integer between ${MIN_TTL_SECONDS} (1 min) and ${MAX_TTL_SECONDS} (30 days).`,
+      };
+    }
+    resolvedTtlSeconds = ttlSeconds;
+  } else if (typeof ttl === "string" && ttl in TTL_OPTIONS) {
+    resolvedTtlSeconds = TTL_OPTIONS[ttl as TtlOption].seconds;
+  } else {
+    return {
+      ok: false,
+      error: `Provide a valid ttl (${Object.keys(TTL_OPTIONS).join(", ")}) or ttlSeconds between 1 min and 30 days.`,
+    };
   }
 
   if (burnAfterReading !== undefined && typeof burnAfterReading !== "boolean") {
@@ -102,7 +125,7 @@ export function validateCreateSecretPayload(
     data: {
       ciphertext,
       iv,
-      ttl: ttl as TtlOption,
+      ttlSeconds: resolvedTtlSeconds,
       burnAfterReading: burnAfterReading ?? true,
       hasPassphrase: passphraseEnabled,
       ...(passphraseEnabled ? { kdfSalt: kdfSalt as string } : {}),

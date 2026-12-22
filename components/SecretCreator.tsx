@@ -3,9 +3,13 @@
 import { useMemo, useState, type FormEvent } from "react";
 import {
   DEFAULT_TTL,
+  formatDuration,
   MAX_PLAINTEXT_BYTES,
+  MAX_TTL_SECONDS,
+  MIN_TTL_SECONDS,
   TTL_OPTIONS,
   type TtlOption,
+  type TtlUnit,
 } from "@/lib/constants";
 import { encryptSecret } from "@/lib/crypto";
 import { CopyButton } from "./CopyButton";
@@ -21,12 +25,14 @@ export function SecretCreator() {
   const [plaintext, setPlaintext] = useState("");
   const [passphrase, setPassphrase] = useState("");
   const [showPassphrase, setShowPassphrase] = useState(false);
-  const [ttl, setTtl] = useState<TtlOption>(DEFAULT_TTL);
+  const [ttl, setTtl] = useState<TtlOption | "custom">(DEFAULT_TTL);
+  const [customValue, setCustomValue] = useState("30");
+  const [customUnit, setCustomUnit] = useState<TtlUnit>("minutes");
   const [burnAfterReading, setBurnAfterReading] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [shareUrl, setShareUrl] = useState<string | null>(null);
-  const [createdTtl, setCreatedTtl] = useState<TtlOption | null>(null);
+  const [createdTtlSeconds, setCreatedTtlSeconds] = useState<number | null>(null);
   const [createdBurnAfterReading, setCreatedBurnAfterReading] = useState(true);
   const [createdHasPassphrase, setCreatedHasPassphrase] = useState(false);
 
@@ -37,9 +43,22 @@ export function SecretCreator() {
   const isOverLimit = byteLength > MAX_PLAINTEXT_BYTES;
   const isEmpty = plaintext.length === 0;
 
+  const effectiveTtlSeconds = useMemo(() => {
+    if (ttl !== "custom") return TTL_OPTIONS[ttl].seconds;
+    const num = Number(customValue);
+    if (!Number.isFinite(num) || num <= 0) return 0;
+    const multiplier =
+      customUnit === "minutes" ? 60 : customUnit === "hours" ? 3600 : 86400;
+    return Math.round(num * multiplier);
+  }, [ttl, customValue, customUnit]);
+
+  const isTtlValid =
+    effectiveTtlSeconds >= MIN_TTL_SECONDS &&
+    effectiveTtlSeconds <= MAX_TTL_SECONDS;
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (isEmpty || isOverLimit || isSubmitting) {
+    if (isEmpty || isOverLimit || !isTtlValid || isSubmitting) {
       return;
     }
 
@@ -59,7 +78,7 @@ export function SecretCreator() {
         body: JSON.stringify({
           ciphertext,
           iv,
-          ttl,
+          ttlSeconds: effectiveTtlSeconds,
           burnAfterReading,
           hasPassphrase,
           ...(hasPassphrase && kdfSalt ? { kdfSalt } : {}),
@@ -68,11 +87,11 @@ export function SecretCreator() {
 
       const data = (await response.json().catch(() => null)) as
         | {
-            id?: string;
-            burnAfterReading?: boolean;
-            hasPassphrase?: boolean;
-            error?: string;
-          }
+          id?: string;
+          burnAfterReading?: boolean;
+          hasPassphrase?: boolean;
+          error?: string;
+        }
         | null;
 
       if (!response.ok || !data?.id) {
@@ -81,7 +100,7 @@ export function SecretCreator() {
 
       const url = `${window.location.origin}/s/${data.id}#${key}`;
       setShareUrl(url);
-      setCreatedTtl(ttl);
+      setCreatedTtlSeconds(effectiveTtlSeconds);
       setCreatedBurnAfterReading(data.burnAfterReading ?? burnAfterReading);
       setCreatedHasPassphrase(data.hasPassphrase ?? hasPassphrase);
       setPlaintext("");
@@ -100,7 +119,7 @@ export function SecretCreator() {
 
   function handleReset() {
     setShareUrl(null);
-    setCreatedTtl(null);
+    setCreatedTtlSeconds(null);
     setCreatedBurnAfterReading(true);
     setCreatedHasPassphrase(false);
     setBurnAfterReading(true);
@@ -140,7 +159,7 @@ export function SecretCreator() {
                   <>
                     Expires in{" "}
                     <span className="font-medium text-zinc-900 dark:text-zinc-200">
-                      {createdTtl ? TTL_OPTIONS[createdTtl].label : "—"}
+                      {createdTtlSeconds ? formatDuration(createdTtlSeconds) : "—"}
                     </span>{" "}
                     or immediately after it is revealed once.
                   </>
@@ -148,7 +167,7 @@ export function SecretCreator() {
                   <>
                     Remains viewable multiple times until it expires in{" "}
                     <span className="font-medium text-zinc-900 dark:text-zinc-200">
-                      {createdTtl ? TTL_OPTIONS[createdTtl].label : "—"}
+                      {createdTtlSeconds ? formatDuration(createdTtlSeconds) : "—"}
                     </span>
                     .
                   </>
@@ -159,15 +178,14 @@ export function SecretCreator() {
 
           <div className="flex flex-wrap items-center gap-2">
             <span
-              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium ${
-                createdBurnAfterReading
-                  ? "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:border-amber-500/30 dark:text-amber-300"
-                  : "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:border-emerald-500/30 dark:text-emerald-300"
-              }`}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium ${createdBurnAfterReading
+                ? "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:border-amber-500/30 dark:text-amber-300"
+                : "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:border-emerald-500/30 dark:text-emerald-300"
+                }`}
             >
               {createdBurnAfterReading
                 ? "Burn after reading"
-                : `Expires in ${createdTtl ? TTL_OPTIONS[createdTtl].label : "—"}`}
+                : `Expires in ${createdTtlSeconds ? formatDuration(createdTtlSeconds) : "—"}`}
             </span>
 
             {createdHasPassphrase && (
@@ -229,7 +247,7 @@ export function SecretCreator() {
               <code className="rounded bg-zinc-200 px-1.5 py-0.5 font-mono text-zinc-800 dark:bg-zinc-800 dark:text-zinc-200">
                 #
               </code>{" "}
-              fragment and is never sent to our server. Share the full URL — if you
+              fragment and is never sent to our server. Share the full URL. If you
               lose it, this secret cannot be recovered.
             </>
           )}
@@ -261,9 +279,8 @@ export function SecretCreator() {
           Secret content
         </label>
         <span
-          className={`font-mono text-xs ${
-            isOverLimit ? "text-rose-600 dark:text-rose-400" : "text-zinc-500"
-          }`}
+          className={`font-mono text-xs ${isOverLimit ? "text-rose-600 dark:text-rose-400" : "text-zinc-500"
+            }`}
         >
           {formatBytes(byteLength)} / {formatBytes(MAX_PLAINTEXT_BYTES)}
         </span>
@@ -296,7 +313,7 @@ export function SecretCreator() {
               Optional
             </span>
           </label>
-          <span className="text-[11px] text-zinc-500">
+          <span className="text-xs text-zinc-500">
             Never sent to server (PBKDF2 key wrapping)
           </span>
         </div>
@@ -327,13 +344,13 @@ export function SecretCreator() {
       </div>
 
       <div className="mt-6 flex flex-col gap-4">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div>
             <span className="block text-xs font-medium text-zinc-600 dark:text-zinc-400">
               Deletion mode
             </span>
             <div
-              className="mt-2 inline-flex rounded-xl border border-zinc-200 bg-zinc-100 p-1 dark:border-zinc-800 dark:bg-zinc-950/80"
+              className="mt-2 inline-flex whitespace-nowrap rounded-xl border border-zinc-200 bg-zinc-100 p-1 dark:border-zinc-800 dark:bg-zinc-950/80"
               role="radiogroup"
               aria-label="Secret deletion mode"
             >
@@ -342,11 +359,10 @@ export function SecretCreator() {
                 role="radio"
                 aria-checked={burnAfterReading}
                 onClick={() => setBurnAfterReading(true)}
-                className={`cursor-pointer rounded-lg px-3.5 py-1.5 text-xs font-medium transition-all ${
-                  burnAfterReading
-                    ? "bg-white text-zinc-900 shadow-sm dark:bg-zinc-800 dark:text-zinc-100"
-                    : "text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200"
-                }`}
+                className={`cursor-pointer rounded-lg px-3.5 py-1.5 text-xs font-medium transition-all ${burnAfterReading
+                  ? "bg-white text-zinc-900 shadow-sm dark:bg-zinc-800 dark:text-zinc-100"
+                  : "text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200"
+                  }`}
               >
                 Burn after reading
               </button>
@@ -355,11 +371,10 @@ export function SecretCreator() {
                 role="radio"
                 aria-checked={!burnAfterReading}
                 onClick={() => setBurnAfterReading(false)}
-                className={`cursor-pointer rounded-lg px-3.5 py-1.5 text-xs font-medium transition-all ${
-                  !burnAfterReading
-                    ? "bg-white text-zinc-900 shadow-sm dark:bg-zinc-800 dark:text-zinc-100"
-                    : "text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200"
-                }`}
+                className={`cursor-pointer rounded-lg px-3.5 py-1.5 text-xs font-medium transition-all ${!burnAfterReading
+                  ? "bg-white text-zinc-900 shadow-sm dark:bg-zinc-800 dark:text-zinc-100"
+                  : "text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200"
+                  }`}
               >
                 Keep until expiry
               </button>
@@ -371,7 +386,7 @@ export function SecretCreator() {
               Expires after
             </span>
             <div
-              className="mt-2 inline-flex rounded-xl border border-zinc-200 bg-zinc-100 p-1 dark:border-zinc-800 dark:bg-zinc-950/80"
+              className="mt-2 inline-flex whitespace-nowrap rounded-xl border border-zinc-200 bg-zinc-100 p-1 dark:border-zinc-800 dark:bg-zinc-950/80"
               role="radiogroup"
               aria-label="Secret expiration time"
             >
@@ -384,17 +399,55 @@ export function SecretCreator() {
                     role="radio"
                     aria-checked={selected}
                     onClick={() => setTtl(option)}
-                    className={`cursor-pointer rounded-lg px-3.5 py-1.5 text-xs font-medium transition-all ${
-                      selected
-                        ? "bg-white text-zinc-900 shadow-sm dark:bg-zinc-800 dark:text-zinc-100"
-                        : "text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200"
-                    }`}
+                    className={`cursor-pointer rounded-lg px-3 py-1.5 text-xs font-medium transition-all ${selected
+                      ? "bg-white text-zinc-900 shadow-sm dark:bg-zinc-800 dark:text-zinc-100"
+                      : "text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200"
+                      }`}
                   >
                     {TTL_OPTIONS[option].label}
                   </button>
                 );
               })}
+              <button
+                type="button"
+                role="radio"
+                aria-checked={ttl === "custom"}
+                onClick={() => setTtl("custom")}
+                className={`cursor-pointer rounded-lg px-3 py-1.5 text-xs font-medium transition-all ${ttl === "custom"
+                  ? "bg-white text-zinc-900 shadow-sm dark:bg-zinc-800 dark:text-zinc-100"
+                  : "text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200"
+                  }`}
+              >
+                Custom
+              </button>
             </div>
+
+            {ttl === "custom" && (
+              <div className="mt-2.5 flex w-0 min-w-full items-center gap-2">
+                <input
+                  type="number"
+                  min={1}
+                  step={1}
+                  value={customValue}
+                  onChange={(e) => {
+                    setCustomValue(e.target.value);
+                    if (error) setError(null);
+                  }}
+                  aria-label="Custom expiration duration"
+                  className="min-w-0 flex-1 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-1.5 text-xs font-medium text-zinc-900 focus:border-emerald-500/60 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 dark:border-zinc-800 dark:bg-zinc-950/90 dark:text-zinc-100"
+                />
+                <select
+                  value={customUnit}
+                  onChange={(e) => setCustomUnit(e.target.value as TtlUnit)}
+                  aria-label="Custom expiration unit"
+                  className="min-w-0 flex-1 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-1.5 text-xs font-medium text-zinc-900 focus:border-emerald-500/60 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 dark:border-zinc-800 dark:bg-zinc-950/90 dark:text-zinc-100"
+                >
+                  <option value="minutes">Minutes</option>
+                  <option value="hours">Hours</option>
+                  <option value="days">Days</option>
+                </select>
+              </div>
+            )}
           </div>
         </div>
 
@@ -407,7 +460,7 @@ export function SecretCreator() {
 
           <button
             type="submit"
-            disabled={isEmpty || isOverLimit || isSubmitting}
+            disabled={isEmpty || isOverLimit || !isTtlValid || isSubmitting}
             className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white transition-all hover:bg-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 focus-visible:ring-offset-2 focus-visible:ring-offset-white disabled:cursor-not-allowed disabled:bg-zinc-200 disabled:text-zinc-400 dark:bg-emerald-500 dark:text-zinc-950 dark:hover:bg-emerald-400 dark:focus-visible:ring-offset-zinc-900 dark:disabled:bg-zinc-800 dark:disabled:text-zinc-500"
           >
             {isSubmitting ? (
